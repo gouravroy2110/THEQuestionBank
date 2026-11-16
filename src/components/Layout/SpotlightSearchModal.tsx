@@ -73,10 +73,10 @@ export function SpotlightSearchModal({
     return getAutocompletions(query, cursorPos, projects, tags)
   }, [query, cursorPos, projects, tags, isOpen])
 
-  // Keep selected index in bounds
+  // Reset selected index when suggestions update
   useEffect(() => {
     setSelectedIndex(0)
-  }, [suggestions.length])
+  }, [suggestions])
 
   // Live match count
   const matchCount = useMemo(() => {

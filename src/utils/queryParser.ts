@@ -529,6 +529,17 @@ function seededShuffle<T>(array: T[], seed: number): T[] {
   return arr
 }
 
+// ─── Directive Matching Helper ────────────────────────────────────────────────
+
+function matchesDirectiveValue(candidateName: string, queryVal: string): boolean {
+  const lower = candidateName.toLowerCase()
+  if (queryVal.includes('*')) {
+    const escaped = queryVal.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
+    return new RegExp(`^${escaped}$`).test(lower)
+  }
+  return lower === queryVal
+}
+
 // ─── Query Evaluators ─────────────────────────────────────────────────────────
 
 export function evaluateQueryAST(
@@ -564,10 +575,7 @@ export function evaluateQueryAST(
         if (q.projectId.toLowerCase() === val) return true
         const proj = projectMap.get(q.projectId)
         if (!proj) return false
-        return (
-          proj.name.toLowerCase() === val ||
-          proj.name.toLowerCase().includes(val)
-        )
+        return matchesDirectiveValue(proj.name, val)
       }
 
       if (node.field === 'status') {
@@ -585,7 +593,7 @@ export function evaluateQueryAST(
         for (const tagId of effectiveTagIds) {
           if (tagId.toLowerCase() === val) return true
           const tag = tagMap.get(tagId)
-          if (tag && (tag.name.toLowerCase() === val || tag.name.toLowerCase().includes(val))) {
+          if (tag && matchesDirectiveValue(tag.name, val)) {
             return true
           }
         }
@@ -779,13 +787,13 @@ export function tryExtractFilterState(
 
   for (const tok of tokens) {
     if (tok.type === 'DIRECTIVE') {
-      const val = tok.value.toLowerCase()
+      const val = tok.value.trim().toLowerCase()
       if (tok.field === 'project') {
-        const id = projByName.get(val)
-        if (id) projectIds.add(id)
-        else {
-          const found = projects.find(p => p.name.toLowerCase().includes(val))
-          if (found) projectIds.add(found.id)
+        if (val.includes('*')) {
+          projects.filter(p => matchesDirectiveValue(p.name, val)).forEach(p => projectIds.add(p.id))
+        } else {
+          const id = projByName.get(val)
+          if (id) projectIds.add(id)
         }
       } else if (tok.field === 'status') {
         if (['unattempted', 'wrong', 'partial', 'correct'].includes(val)) {
@@ -796,11 +804,11 @@ export function tryExtractFilterState(
           difficulties.add(val as Difficulty)
         }
       } else if (tok.field === 'tag') {
-        const id = tagByName.get(val)
-        if (id) tagIds.add(id)
-        else {
-          const found = tags.find(t => t.name.toLowerCase().includes(val))
-          if (found) tagIds.add(found.id)
+        if (val.includes('*')) {
+          tags.filter(t => matchesDirectiveValue(t.name, val)).forEach(t => tagIds.add(t.id))
+        } else {
+          const id = tagByName.get(val)
+          if (id) tagIds.add(id)
         }
       }
     } else if (tok.type === 'TEXT') {
@@ -828,6 +836,35 @@ export interface AutocompleteItem {
   type: 'directive' | 'project' | 'status' | 'difficulty' | 'tag' | 'operator'
   description?: string
   color?: string
+}
+
+function filterAndRankEntities<T extends { name: string }>(
+  entities: T[],
+  valPrefix: string
+): T[] {
+  const cleanPrefix = valPrefix.replace(/\*/g, '')
+  const matched = cleanPrefix
+    ? entities.filter(e => e.name.toLowerCase().includes(cleanPrefix))
+    : [...entities]
+
+  if (!cleanPrefix) {
+    return matched.sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  const getRank = (name: string): number => {
+    const lower = name.toLowerCase()
+    if (lower === cleanPrefix) return 0
+    if (lower.startsWith(cleanPrefix)) return 1
+    return 2
+  }
+
+  return matched.sort((a, b) => {
+    const rankDiff = getRank(a.name) - getRank(b.name)
+    if (rankDiff !== 0) return rankDiff
+    const lenDiff = a.name.length - b.name.length
+    if (lenDiff !== 0) return lenDiff
+    return a.name.localeCompare(b.name)
+  })
 }
 
 export function getAutocompletions(
@@ -861,8 +898,7 @@ export function getAutocompletions(
       }
 
       if (fieldPrefix.startsWith('proj')) {
-        const items: AutocompleteItem[] = projects
-          .filter(p => !valPrefix || p.name.toLowerCase().includes(valPrefix))
+        const items: AutocompleteItem[] = filterAndRankEntities(projects, valPrefix)
           .map(p => ({
             label: p.name,
             insertText: p.name.includes(' ') ? `@project:"${p.name}" ` : `@project:${p.name} `,
@@ -912,8 +948,7 @@ export function getAutocompletions(
       }
 
       if (fieldPrefix.startsWith('tag')) {
-        const items: AutocompleteItem[] = tags
-          .filter(t => !valPrefix || t.name.toLowerCase().includes(valPrefix))
+        const items: AutocompleteItem[] = filterAndRankEntities(tags, valPrefix)
           .map(t => ({
             label: t.name,
             insertText: t.name.includes(' ') ? `@tag:"${t.name}" ` : `@tag:${t.name} `,

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { db } from '../../db/schema'
 import { getImageObjectUrl } from '../../db/images'
 import { ImageOff, ZoomIn, Crop as CropIcon, Maximize2 } from 'lucide-react'
 import type { ImageCrop } from '../../types'
@@ -13,6 +14,7 @@ interface Props {
 
 export function ImageSegmentViewer({ imageId, caption, displayWidth = 100, crop, onLightbox }: Props) {
   const [url, setUrl] = useState<string | null>(null)
+  const [natSize, setNatSize] = useState<{ w: number; h: number } | null>(null)
   const [error, setError] = useState(false)
   const [loading, setLoading] = useState(true)
 
@@ -20,8 +22,12 @@ export function ImageSegmentViewer({ imageId, caption, displayWidth = 100, crop,
     let cancelled = false
     setLoading(true)
     setError(false)
-    getImageObjectUrl(imageId).then(u => {
+    setNatSize(null)
+    Promise.all([getImageObjectUrl(imageId), db.images.get(imageId)]).then(([u, record]) => {
       if (cancelled) return
+      if (record && record.width > 0 && record.height > 0) {
+        setNatSize({ w: record.width, h: record.height })
+      }
       if (u) setUrl(u)
       else setError(true)
       setLoading(false)
@@ -53,25 +59,17 @@ export function ImageSegmentViewer({ imageId, caption, displayWidth = 100, crop,
   return (
     <div className="group relative" style={{ width: `${displayWidth}%` }}>
       {isCropped ? (
-        <div
-          className="relative overflow-hidden rounded-lg border border-[var(--border)] max-w-full cursor-zoom-in"
-          style={{
-            aspectRatio: `${crop.width} / ${crop.height}`,
-          }}
+        <CroppedImageFrame
+          url={url}
+          crop={crop}
+          alt={caption || 'Question image'}
+          natSize={natSize}
+          onNaturalSize={size =>
+            setNatSize(prev => (prev && prev.w === size.w && prev.h === size.h ? prev : size))
+          }
+          className="w-full rounded-lg border border-[var(--border)] cursor-zoom-in"
           onClick={() => onLightbox?.(url)}
-        >
-          <img
-            src={url}
-            alt={caption || 'Question image'}
-            className="absolute max-w-none select-none pointer-events-none"
-            style={{
-              width: `${(100 / crop.width) * 100}%`,
-              height: `${(100 / crop.height) * 100}%`,
-              left: `-${(crop.x / crop.width) * 100}%`,
-              top: `-${(crop.y / crop.height) * 100}%`,
-            }}
-          />
-        </div>
+        />
       ) : (
         <img
           src={url}
@@ -95,6 +93,63 @@ export function ImageSegmentViewer({ imageId, caption, displayWidth = 100, crop,
   )
 }
 
+// ─── Shared Cropped Frame Helper ─────────────────────────────────────────────
+function getCroppedAspectRatio(crop: ImageCrop, natSize: { w: number; h: number } | null): number {
+  if (natSize && natSize.w > 0 && natSize.h > 0) {
+    return (crop.width * natSize.w) / (crop.height * natSize.h)
+  }
+  return crop.width / crop.height
+}
+
+function CroppedImageFrame({
+  url,
+  crop,
+  alt,
+  natSize,
+  onNaturalSize,
+  className = '',
+  style,
+  onClick,
+}: {
+  url: string
+  crop: ImageCrop
+  alt: string
+  natSize: { w: number; h: number } | null
+  onNaturalSize: (size: { w: number; h: number }) => void
+  className?: string
+  style?: React.CSSProperties
+  onClick?: (e: React.MouseEvent) => void
+}) {
+  const aspectRatio = getCroppedAspectRatio(crop, natSize)
+  return (
+    <div
+      className={`relative overflow-hidden ${className}`}
+      style={{ aspectRatio: `${aspectRatio}`, ...style }}
+      onClick={onClick}
+    >
+      <img
+        src={url}
+        alt={alt}
+        className="absolute max-w-none select-none pointer-events-none"
+        style={{
+          maxWidth: 'none',
+          maxHeight: 'none',
+          width: `${(100 / crop.width) * 100}%`,
+          height: `${(100 / crop.height) * 100}%`,
+          left: `-${(crop.x / crop.width) * 100}%`,
+          top: `-${(crop.y / crop.height) * 100}%`,
+        }}
+        onLoad={e => {
+          const { naturalWidth, naturalHeight } = e.currentTarget
+          if (naturalWidth > 0 && naturalHeight > 0) {
+            onNaturalSize({ w: naturalWidth, h: naturalHeight })
+          }
+        }}
+      />
+    </div>
+  )
+}
+
 // ─── Lightbox ────────────────────────────────────────────────────────────────
 export function ImageLightbox({
   url,
@@ -106,6 +161,11 @@ export function ImageLightbox({
   onClose: () => void
 }) {
   const [showFull, setShowFull] = useState(false)
+  const [natSize, setNatSize] = useState<{ w: number; h: number } | null>(null)
+
+  useEffect(() => {
+    setNatSize(null)
+  }, [url])
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
@@ -118,6 +178,8 @@ export function ImageLightbox({
     (crop.x > 0 || crop.y > 0 || crop.width < 99.9 || crop.height < 99.9) &&
     crop.width > 0 &&
     crop.height > 0
+
+  const trueAspectRatio = isCropped ? getCroppedAspectRatio(crop, natSize) : 1
 
   return (
     <div
@@ -137,26 +199,20 @@ export function ImageLightbox({
       )}
 
       {isCropped && !showFull ? (
-        <div
-          className="relative overflow-hidden rounded-lg shadow-2xl max-w-full max-h-[85vh]"
+        <CroppedImageFrame
+          url={url}
+          crop={crop}
+          alt="Lightbox Cropped"
+          natSize={natSize}
+          onNaturalSize={size =>
+            setNatSize(prev => (prev && prev.w === size.w && prev.h === size.h ? prev : size))
+          }
+          className="rounded-lg shadow-2xl"
           style={{
-            aspectRatio: `${crop.width} / ${crop.height}`,
-            width: 'min(85vw, 900px)',
+            width: `min(85vw, 900px, calc(85vh * ${trueAspectRatio}))`,
           }}
           onClick={e => e.stopPropagation()}
-        >
-          <img
-            src={url}
-            alt="Lightbox Cropped"
-            className="absolute max-w-none select-none pointer-events-none"
-            style={{
-              width: `${(100 / crop.width) * 100}%`,
-              height: `${(100 / crop.height) * 100}%`,
-              left: `-${(crop.x / crop.width) * 100}%`,
-              top: `-${(crop.y / crop.height) * 100}%`,
-            }}
-          />
-        </div>
+        />
       ) : (
         <img
           src={url}

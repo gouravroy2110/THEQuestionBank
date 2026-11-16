@@ -18,7 +18,9 @@ interface Props {
 export function TagInput({ selectedIds, onChange, projectTagIds = [], onOpenManager, workspaceId }: Props) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
+  const [highlightedIndex, setHighlightedIndex] = useState<number>(-1)
   const containerRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
 
   const allTags = useLiveQuery(
     () => (workspaceId ? db.tags.where('workspaceId').equals(workspaceId).toArray() : db.tags.toArray()),
@@ -38,11 +40,28 @@ export function TagInput({ selectedIds, onChange, projectTagIds = [], onOpenMana
 
   const exactMatch = allTags.some(t => t.name.toLowerCase() === query.toLowerCase())
   const canCreate = query.trim().length > 0 && !exactMatch
+  const totalItems = filtered.length + (canCreate ? 1 : 0)
+
+  // Reset or adjust highlighted index when query or open state changes
+  useEffect(() => {
+    setHighlightedIndex(-1)
+  }, [query, open])
+
+  // Scroll active item into view
+  useEffect(() => {
+    if (highlightedIndex >= 0 && listRef.current) {
+      const activeEl = listRef.current.querySelector(`[data-index="${highlightedIndex}"]`) as HTMLElement | null
+      if (activeEl) {
+        activeEl.scrollIntoView({ block: 'nearest' })
+      }
+    }
+  }, [highlightedIndex])
 
   const select = (id: UUID) => {
     onChange([...selectedIds, id])
     setQuery('')
     setOpen(false)
+    setHighlightedIndex(-1)
   }
 
   const remove = (id: UUID) => onChange(selectedIds.filter(i => i !== id))
@@ -52,12 +71,16 @@ export function TagInput({ selectedIds, onChange, projectTagIds = [], onOpenMana
     onChange([...selectedIds, tag.id])
     setQuery('')
     setOpen(false)
+    setHighlightedIndex(-1)
   }
 
   // Close on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (!containerRef.current?.contains(e.target as Node)) setOpen(false)
+      if (!containerRef.current?.contains(e.target as Node)) {
+        setOpen(false)
+        setHighlightedIndex(-1)
+      }
     }
     document.addEventListener('mousedown', handler)
     return () => document.removeEventListener('mousedown', handler)
@@ -101,31 +124,117 @@ export function TagInput({ selectedIds, onChange, projectTagIds = [], onOpenMana
             onChange={e => { setQuery(e.target.value); setOpen(true) }}
             onFocus={() => setOpen(true)}
             onKeyDown={e => {
-              if (e.key === 'Enter' && canCreate) { e.preventDefault(); handleCreate() }
-              if (e.key === 'Escape') setOpen(false)
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                if (!open) {
+                  setOpen(true)
+                  if (totalItems > 0) setHighlightedIndex(0)
+                } else if (totalItems > 0) {
+                  setHighlightedIndex(prev => (prev < totalItems - 1 ? prev + 1 : 0))
+                }
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                if (!open) {
+                  setOpen(true)
+                  if (totalItems > 0) setHighlightedIndex(totalItems - 1)
+                } else if (totalItems > 0) {
+                  setHighlightedIndex(prev => (prev > 0 ? prev - 1 : totalItems - 1))
+                }
+              } else if (e.key === 'Enter') {
+                if (open && totalItems > 0) {
+                  if (highlightedIndex >= 0 && highlightedIndex < filtered.length) {
+                    e.preventDefault()
+                    select(filtered[highlightedIndex].id)
+                    return
+                  }
+                  if (highlightedIndex === filtered.length && canCreate) {
+                    e.preventDefault()
+                    handleCreate()
+                    return
+                  }
+                  // If no item explicitly highlighted via arrow keys:
+                  const exactTag = filtered.find(t => t.name.toLowerCase() === query.trim().toLowerCase())
+                  if (exactTag) {
+                    e.preventDefault()
+                    select(exactTag.id)
+                    return
+                  }
+                  if (canCreate) {
+                    e.preventDefault()
+                    handleCreate()
+                    return
+                  }
+                  if (filtered.length > 0) {
+                    e.preventDefault()
+                    select(filtered[0].id)
+                    return
+                  }
+                } else if (canCreate) {
+                  e.preventDefault()
+                  handleCreate()
+                }
+              } else if (e.key === 'Escape') {
+                e.preventDefault()
+                setOpen(false)
+                setHighlightedIndex(-1)
+              }
             }}
           />
 
           {/* Dropdown */}
           {open && (filtered.length > 0 || canCreate) && (
-            <div className="absolute z-30 top-full left-0 right-0 mt-1 bg-[var(--bg-surface)] border border-[var(--border)] rounded-xl shadow-2xl overflow-hidden animate-fade-in">
-              {filtered.map(t => (
-                <button
-                  key={t.id}
-                  onMouseDown={e => { e.preventDefault(); select(t.id) }}
-                  className="flex items-center gap-2 w-full px-3 py-2 hover:bg-[var(--bg-overlay)] transition-colors text-sm text-left"
-                >
-                  <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: t.color }} />
-                  <span className="text-[var(--text-primary)]">{t.name}</span>
-                </button>
-              ))}
+            <div
+              ref={listRef}
+              className="absolute z-30 top-full left-0 right-0 mt-1 bg-[var(--bg-surface)] border border-[var(--border)] rounded-xl shadow-2xl overflow-y-auto max-h-60 animate-fade-in"
+            >
+              {filtered.map((t, idx) => {
+                const isHighlighted = highlightedIndex === idx
+                return (
+                  <button
+                    key={t.id}
+                    data-index={idx}
+                    type="button"
+                    onMouseEnter={() => setHighlightedIndex(idx)}
+                    onMouseDown={e => { e.preventDefault(); select(t.id) }}
+                    className={`flex items-center justify-between gap-2 w-full px-3 py-2 text-sm text-left transition-colors ${
+                      isHighlighted
+                        ? 'bg-[var(--accent-dim)] text-[var(--text-primary)] font-medium'
+                        : 'hover:bg-[var(--bg-overlay)] text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: t.color }} />
+                      <span className="truncate">{t.name}</span>
+                    </div>
+                    {isHighlighted && (
+                      <span className="text-[10px] text-[var(--accent)] font-mono flex-shrink-0">
+                        ↵ select
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
               {canCreate && (
                 <button
+                  data-index={filtered.length}
+                  type="button"
+                  onMouseEnter={() => setHighlightedIndex(filtered.length)}
                   onMouseDown={e => { e.preventDefault(); handleCreate() }}
-                  className="flex items-center gap-2 w-full px-3 py-2 hover:bg-[var(--accent-dim)] transition-colors text-sm border-t border-[var(--border)]"
+                  className={`flex items-center justify-between gap-2 w-full px-3 py-2 text-sm text-left transition-colors border-t border-[var(--border)] ${
+                    highlightedIndex === filtered.length
+                      ? 'bg-[var(--accent-dim)] text-[var(--accent)] font-medium'
+                      : 'hover:bg-[var(--accent-dim)] text-[var(--accent)]'
+                  }`}
                 >
-                  <Plus size={13} className="text-[var(--accent)]" />
-                  <span className="text-[var(--accent)]">Create tag <strong>"{query}"</strong></span>
+                  <div className="flex items-center gap-2 truncate">
+                    <Plus size={13} className="text-[var(--accent)] flex-shrink-0" />
+                    <span className="truncate">Create tag <strong>"{query}"</strong></span>
+                  </div>
+                  {highlightedIndex === filtered.length && (
+                    <span className="text-[10px] text-[var(--accent)] font-mono flex-shrink-0">
+                      ↵ create
+                    </span>
+                  )}
                 </button>
               )}
             </div>

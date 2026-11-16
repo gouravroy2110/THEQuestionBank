@@ -65,8 +65,30 @@ export function OptionsEditor({
   }
 
   // ── Option Handlers (MCQ / MSQ) ──
+  const isLettersFilled =
+    options.length > 0 &&
+    options.every((opt, idx) => opt.text.trim() === (LETTERS[idx] ?? `${idx + 1}`))
+
+  const handleToggleAutoFillLetters = () => {
+    if (isLettersFilled) {
+      const nextOptions = options.map(o => ({ ...o, text: '' }))
+      onChange({ questionType, options: nextOptions, correctAnswer })
+    } else {
+      const nextOptions = options.map((o, idx) => ({
+        ...o,
+        text: LETTERS[idx] ?? `${idx + 1}`,
+      }))
+      onChange({ questionType, options: nextOptions, correctAnswer })
+    }
+  }
+
   const handleAddOption = () => {
-    const newOpt: QuestionOption = { id: uuid(), text: '' }
+    const nextIdx = options.length
+    const nextLetter = LETTERS[nextIdx] ?? `${nextIdx + 1}`
+    const newOpt: QuestionOption = {
+      id: uuid(),
+      text: isLettersFilled ? nextLetter : '',
+    }
     const nextOptions = [...options, newOpt]
     onChange({ questionType, options: nextOptions, correctAnswer })
   }
@@ -164,11 +186,31 @@ export function OptionsEditor({
       {/* MCQ / MSQ Options Editor */}
       {(questionType === 'mcq' || questionType === 'msq') && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
+          <div className="flex items-center justify-between text-xs text-[var(--text-muted)] flex-wrap gap-2">
             <span>
               Mark the correct option{questionType === 'msq' ? 's' : ''} using the {questionType === 'mcq' ? 'radio button' : 'checkbox'}.
             </span>
-            <span>{options.length} option{options.length !== 1 ? 's' : ''}</span>
+            <div className="flex items-center gap-2.5">
+              {/* Check button to auto-fill A, B, C, D */}
+              <button
+                type="button"
+                onClick={handleToggleAutoFillLetters}
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border transition-colors ${
+                  isLettersFilled
+                    ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-400 font-medium'
+                    : 'border-[var(--border)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-bright)]'
+                }`}
+                title="Auto-fill option inputs with letter labels (A, B, C, D...) for image-based options"
+              >
+                {isLettersFilled ? (
+                  <CheckSquare size={12} className="text-emerald-400" />
+                ) : (
+                  <Square size={12} className="text-[var(--text-muted)]" />
+                )}
+                <span>Auto-fill A, B, C, D</span>
+              </button>
+              <span>{options.length} option{options.length !== 1 ? 's' : ''}</span>
+            </div>
           </div>
 
           <div className="space-y-2">
@@ -232,13 +274,25 @@ export function OptionsEditor({
             })}
           </div>
 
-          <button
-            type="button"
-            onClick={handleAddOption}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-dashed border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors"
-          >
-            <Plus size={13} /> Add Option
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleAddOption}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-dashed border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors"
+            >
+              <Plus size={13} /> Add Option
+            </button>
+            {!isLettersFilled && (
+              <button
+                type="button"
+                onClick={handleToggleAutoFillLetters}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-bright)] transition-colors"
+                title="Fill option inputs with letters A, B, C, D"
+              >
+                <CheckSquare size={13} /> Fill A, B, C, D
+              </button>
+            )}
+          </div>
         </div>
       )}
 
