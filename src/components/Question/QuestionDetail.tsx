@@ -79,8 +79,8 @@ export function QuestionDetail({
     )
   }
 
-  const handleAddParents = async (parentIds: string[]) => {
-    const newTagIds = [...new Set([...question.tagIds, ...parentIds])]
+  const handleAddTags = async (tagIds: string[]) => {
+    const newTagIds = [...new Set([...question.tagIds, ...tagIds])]
     await db.questions.update(question.id, { tagIds: newTagIds, updatedAt: Date.now() })
     broadcast({ type: 'question:saved', payload: { id: question.id, projectId: question.projectId } })
     onQuestionUpdated?.({ ...question, tagIds: newTagIds })
@@ -153,7 +153,8 @@ export function QuestionDetail({
               tag={t}
               tagMap={tagMap}
               selectedIds={question.tagIds}
-              onAddParents={handleAddParents}
+              onAddTags={handleAddTags}
+              showChildren={false}
               size="sm"
             />
           ))}

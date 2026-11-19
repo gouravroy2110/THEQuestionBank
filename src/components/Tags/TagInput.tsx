@@ -103,8 +103,8 @@ export function TagInput({ selectedIds, onChange, projectTagIds = [], onOpenMana
             tagMap={tagMap}
             selectedIds={selectedIds}
             onRemove={() => remove(t.id)}
-            onAddParents={parentIds => {
-              const toAdd = parentIds.filter(id => !selectedIds.includes(id))
+            onAddTags={tagIds => {
+              const toAdd = tagIds.filter(id => !selectedIds.includes(id))
               if (toAdd.length > 0) {
                 onChange([...selectedIds, ...toAdd])
               }
