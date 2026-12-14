@@ -181,6 +181,50 @@ export function SpotlightSearchModal({
       }
     }
 
+    if (e.key === '.') {
+      const activeItem = suggestions.length > 0 ? (suggestions[selectedIndex] || suggestions[0]) : null
+      if (activeItem?.type === 'tag' && activeItem.hasChildren && activeItem.drillPath) {
+        e.preventDefault()
+        const [start, end] = replaceRange
+        const before = query.slice(0, start)
+        const after = query.slice(end)
+        const inserted = `@tag:${activeItem.drillPath}.`
+        const nextQuery = before + inserted + after
+        const nextCursor = start + inserted.length
+        setQuery(nextQuery)
+        setCursorPos(nextCursor)
+        setTimeout(() => {
+          if (textareaRef.current) {
+            textareaRef.current.focus()
+            textareaRef.current.setSelectionRange(nextCursor, nextCursor)
+            adjustHeight()
+          }
+        }, 10)
+        return
+      }
+
+      // Collapse trailing space after @tag:<TagName> when immediately pressing '.'
+      const left = query.slice(0, cursorPos)
+      const trailingMatch = left.match(/@tag:([^\s()[\]:,]+)\s$/i)
+      if (trailingMatch) {
+        e.preventDefault()
+        const beforeSpace = left.slice(0, -1)
+        const after = query.slice(cursorPos)
+        const nextQuery = beforeSpace + '.' + after
+        const nextCursor = beforeSpace.length + 1
+        setQuery(nextQuery)
+        setCursorPos(nextCursor)
+        setTimeout(() => {
+          if (textareaRef.current) {
+            textareaRef.current.focus()
+            textareaRef.current.setSelectionRange(nextCursor, nextCursor)
+            adjustHeight()
+          }
+        }, 10)
+        return
+      }
+    }
+
     if (e.key === 'Escape') {
       e.preventDefault()
       onClose()
@@ -277,7 +321,7 @@ export function SpotlightSearchModal({
                   <span className="font-mono font-medium">{item.label}</span>
                 </div>
                 {item.description && (
-                  <span className="text-xs text-[var(--text-muted)] capitalize">
+                  <span className="text-xs text-[var(--text-muted)] truncate max-w-[45%] ml-2">
                     {item.description}
                   </span>
                 )}

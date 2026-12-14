@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   Plus, Search, Edit2, Trash2, FolderTree, Tag as TagIcon,
-  Check, ExternalLink, Layers, Sparkles
+  Check, ExternalLink, Layers, Sparkles, CalendarDays
 } from 'lucide-react'
 import { db } from '../../db/schema'
 import type { Workspace } from '../../types'
@@ -14,7 +14,7 @@ interface Props {
   activeWorkspaceId: string
   onSelectWorkspace: (id: string) => void
   onOpenCircularSwitcher?: () => void
-  currentWindow?: 'hub' | 'tags'
+  currentWindow?: 'hub' | 'tags' | 'activity'
 }
 
 export function WorkspaceSidebar({
@@ -60,6 +60,11 @@ export function WorkspaceSidebar({
   const openTagEditor = () => {
     const url = `${window.location.origin}${window.location.pathname}?window=tags&workspace=${activeWorkspaceId}`
     window.open(url, 'mockbank_tags')
+  }
+
+  const openActivity = () => {
+    const url = `${window.location.origin}${window.location.pathname}?window=activity&workspace=${activeWorkspaceId}`
+    window.open(url, 'mockbank_activity')
   }
 
   const openHub = () => {
@@ -198,8 +203,32 @@ export function WorkspaceSidebar({
           </button>
         )}
 
-        {/* Dedicated Tag Editor Button (Prominent & Larger) */}
-        {currentWindow !== 'tags' ? (
+        {/* Dedicated Activity Calendar Button */}
+        {currentWindow !== 'activity' && (
+          <button
+            type="button"
+            onClick={openActivity}
+            className="w-full flex items-center justify-between p-3 rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] hover:bg-[var(--bg-overlay)] hover:border-emerald-500/60 transition-all group shadow-sm text-left"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center group-hover:scale-105 transition-transform flex-shrink-0">
+                <CalendarDays size={16} />
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-[var(--text-primary)] group-hover:text-emerald-400 transition-colors">
+                  Activity Calendar
+                </p>
+                <p className="text-[10px] text-[var(--text-muted)]">
+                  Solution timeline
+                </p>
+              </div>
+            </div>
+            <ExternalLink size={13} className="text-[var(--text-muted)] group-hover:text-emerald-400 transition-colors flex-shrink-0" />
+          </button>
+        )}
+
+        {/* Dedicated Tag Editor / Home Screen Button */}
+        {currentWindow !== 'tags' && (
           <button
             type="button"
             onClick={openTagEditor}
@@ -220,7 +249,9 @@ export function WorkspaceSidebar({
             </div>
             <ExternalLink size={13} className="text-[var(--text-muted)] group-hover:text-[var(--accent)] transition-colors flex-shrink-0" />
           </button>
-        ) : (
+        )}
+
+        {currentWindow !== 'hub' && (
           <button
             type="button"
             onClick={openHub}

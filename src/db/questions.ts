@@ -2,6 +2,7 @@ import { db } from './schema';
 import type { Question, UUID, ContentBlock } from '../types';
 import { v4 as uuid } from 'uuid';
 import { getActiveWorkspaceId } from './workspaces';
+import { computeNextSolutionHistory } from '../utils/solutionActivity';
 
 export function emptyContentBlock(): ContentBlock {
   return {
@@ -29,7 +30,15 @@ export function newQuestion(projectId: UUID | null = null, workspaceId?: UUID): 
 
 export async function saveQuestion(q: Question): Promise<void> {
   const wsId = q.workspaceId || (await getActiveWorkspaceId());
-  await db.questions.put({ ...q, workspaceId: wsId, updatedAt: Date.now() });
+  const prev = await db.questions.get(q.id);
+  const now = Date.now();
+  const solutionHistory = computeNextSolutionHistory(prev, q, now);
+  await db.questions.put({
+    ...q,
+    workspaceId: wsId,
+    updatedAt: now,
+    ...(solutionHistory ? { solutionHistory } : {}),
+  });
 }
 
 export async function deleteQuestion(id: UUID): Promise<void> {

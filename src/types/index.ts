@@ -100,6 +100,14 @@ export type CorrectAnswer =
   | { type: 'msq'; optionIds: string[] }
   | { type: 'nat'; answer: NatAnswer };
 
+// ─── Solution Activity ────────────────────────────────────────────────────────
+
+export interface SolutionActivityEvent {
+  date: string;      // Local YYYY-MM-DD
+  timestamp: number; // Latest meaningful save timestamp on that date
+  kind: 'added' | 'updated';
+}
+
 // ─── Question ────────────────────────────────────────────────────────────────
 
 export interface Question {
@@ -120,6 +128,9 @@ export interface Question {
   questionType?: QuestionType;
   options?: QuestionOption[];
   correctAnswer?: CorrectAnswer;
+
+  // Solution activity tracking (per local calendar day)
+  solutionHistory?: SolutionActivityEvent[];
 }
 
 // ─── Image Record ─────────────────────────────────────────────────────────────
@@ -154,7 +165,8 @@ export type SyncMessage =
   | { type: 'workspace:switched';payload: { id: UUID } }
   | { type: 'tags:changed';     payload: Record<string, never> }
   | { type: 'imagedir:changed'; payload: Record<string, never> }
-  | { type: 'navigate:question';payload: { id: UUID } };
+  | { type: 'navigate:question';payload: { id: UUID } }
+  | { type: 'viewer:applyActivityRange'; payload: { workspaceId: UUID; from: string; to: string; questionId?: UUID } };
 
 // ─── Filter State ─────────────────────────────────────────────────────────────
 
@@ -172,4 +184,5 @@ export interface FilterState {
   sortDir: 'asc' | 'desc';
   rawQuery?: string;
   randomSeed?: number | string;
+  activityRange?: { from: string; to: string } | null;
 }

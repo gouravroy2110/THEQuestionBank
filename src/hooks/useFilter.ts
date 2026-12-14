@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type { Question, FilterState, Tag, Project } from '../types'
 import { parseSetQuery, executeSetQuery } from '../utils/queryParser'
+import { getActivityEventsInRange } from '../utils/solutionActivity'
 
 const STATUS_ORDER: Record<string,number> = { wrong:0, partial:1, unattempted:2, correct:3 }
 const DIFF_ORDER:   Record<string,number> = { unseen:0, hard:1, medium:2, easy:3 }
@@ -13,6 +14,12 @@ export function useFilter(
 ): Question[] {
   return useMemo(() => {
     let qs = [...questions]
+
+    // Solution Activity Calendar date range filter (if active)
+    if (filter.activityRange?.from && filter.activityRange?.to) {
+      const { from, to } = filter.activityRange
+      qs = qs.filter(q => getActivityEventsInRange(q, from, to).length > 0)
+    }
 
     // If a raw SQL-like query is provided, evaluate via set query engine
     if (filter.rawQuery?.trim()) {

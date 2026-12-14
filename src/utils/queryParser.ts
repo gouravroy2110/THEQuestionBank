@@ -529,6 +529,117 @@ function seededShuffle<T>(array: T[], seed: number): T[] {
   return arr
 }
 
+// ─── Tag Hierarchy Helpers ───────────────────────────────────────────────────
+
+function buildChildrenMap(tags: Tag[]): Map<string, Tag[]> {
+  const map = new Map<string, Tag[]>()
+  for (const t of tags) {
+    if (!t.parentId || t.isProjectTag || t.projectId) continue
+    const list = map.get(t.parentId) ?? []
+    list.push(t)
+    map.set(t.parentId, list)
+  }
+  return map
+}
+
+interface DescendantEntry {
+  tag: Tag
+  relPath: string[]
+  depth: number
+}
+
+function collectDescendants(
+  rootId: string,
+  childrenMap: Map<string, Tag[]>
+): DescendantEntry[] {
+  const result: DescendantEntry[] = []
+  const visited = new Set<string>([rootId])
+  const queue: { id: string; path: string[]; depth: number }[] = [
+    { id: rootId, path: [], depth: 0 },
+  ]
+
+  while (queue.length > 0) {
+    const curr = queue.shift()!
+    const children = childrenMap.get(curr.id) ?? []
+    for (const child of children) {
+      if (visited.has(child.id)) continue
+      visited.add(child.id)
+      const relPath = [...curr.path, child.name]
+      const depth = curr.depth + 1
+      result.push({ tag: child, relPath, depth })
+      queue.push({ id: child.id, path: relPath, depth })
+    }
+  }
+
+  return result
+}
+
+function getAncestorNames(tag: Tag, tagById: Map<string, Tag>): string[] {
+  const names: string[] = []
+  const visited = new Set<string>([tag.id])
+  let curr = tag.parentId ? tagById.get(tag.parentId) : undefined
+  while (curr && !visited.has(curr.id)) {
+    visited.add(curr.id)
+    names.unshift(curr.name)
+    curr = curr.parentId ? tagById.get(curr.parentId) : undefined
+  }
+  return names
+}
+
+function resolveDotPathAnchor(
+  pathSegments: string[],
+  tags: Tag[],
+  childrenMap: Map<string, Tag[]>
+): Tag | null {
+  const cleaned = pathSegments.map(s => s.trim().toLowerCase()).filter(Boolean)
+  if (cleaned.length === 0) return null
+
+  const rootSeg = cleaned[0]
+  // Prefer non-project tags / root tags if duplicate names exist
+  let current: Tag | null =
+    tags.find(t => !t.isProjectTag && !t.parentId && t.name.toLowerCase() === rootSeg) ??
+    tags.find(t => t.name.toLowerCase() === rootSeg) ??
+    null
+  if (!current) return null
+
+  for (let i = 1; i < cleaned.length; i++) {
+    const seg = cleaned[i]
+    const directChildren: Tag[] = childrenMap.get(current.id) ?? []
+    let next: Tag | null = directChildren.find(c => c.name.toLowerCase() === seg) ?? null
+    if (!next) {
+      const descendants = collectDescendants(current.id, childrenMap)
+      next = descendants.find(d => d.tag.name.toLowerCase() === seg)?.tag ?? null
+    }
+    if (!next) return null
+    current = next
+  }
+
+  return current
+}
+
+function resolveDotTagTargets(
+  val: string,
+  tags: Tag[],
+  childrenMap: Map<string, Tag[]>
+): Set<string> | null {
+  if (!val.includes('.')) return null
+  const parts = val.split('.')
+  const last = parts[parts.length - 1]
+  const isSubtree = last === '*' || last === ''
+  const pathParts = isSubtree ? parts.slice(0, -1) : parts
+  const anchor = resolveDotPathAnchor(pathParts, tags, childrenMap)
+  if (!anchor) return null
+
+  if (isSubtree) {
+    const ids = new Set<string>([anchor.id])
+    for (const d of collectDescendants(anchor.id, childrenMap)) {
+      ids.add(d.tag.id)
+    }
+    return ids
+  }
+  return new Set<string>([anchor.id])
+}
+
 // ─── Directive Matching Helper ────────────────────────────────────────────────
 
 function matchesDirectiveValue(candidateName: string, queryVal: string): boolean {
@@ -595,6 +706,17 @@ export function evaluateQueryAST(
           const tag = tagMap.get(tagId)
           if (tag && matchesDirectiveValue(tag.name, val)) {
             return true
+          }
+        }
+
+        if (val.includes('.')) {
+          const allTags = Array.from(tagMap.values())
+          const childrenMap = buildChildrenMap(allTags)
+          const targets = resolveDotTagTargets(val, allTags, childrenMap)
+          if (targets) {
+            for (const targetId of targets) {
+              if (effectiveTagIds.has(targetId)) return true
+            }
           }
         }
         return false
@@ -804,11 +926,17 @@ export function tryExtractFilterState(
           difficulties.add(val as Difficulty)
         }
       } else if (tok.field === 'tag') {
-        if (val.includes('*')) {
+        const directId = tagByName.get(val)
+        if (directId) {
+          tagIds.add(directId)
+        } else if (val.includes('.')) {
+          const childrenMap = buildChildrenMap(tags)
+          const dotTargets = resolveDotTagTargets(val, tags, childrenMap)
+          if (dotTargets) {
+            dotTargets.forEach(id => tagIds.add(id))
+          }
+        } else if (val.includes('*')) {
           tags.filter(t => matchesDirectiveValue(t.name, val)).forEach(t => tagIds.add(t.id))
-        } else {
-          const id = tagByName.get(val)
-          if (id) tagIds.add(id)
         }
       }
     } else if (tok.type === 'TEXT') {
@@ -836,6 +964,8 @@ export interface AutocompleteItem {
   type: 'directive' | 'project' | 'status' | 'difficulty' | 'tag' | 'operator'
   description?: string
   color?: string
+  hasChildren?: boolean
+  drillPath?: string
 }
 
 function filterAndRankEntities<T extends { name: string }>(
@@ -948,14 +1078,115 @@ export function getAutocompletions(
       }
 
       if (fieldPrefix.startsWith('tag')) {
+        const tagById = new Map(tags.map(t => [t.id, t]))
+        const childrenMap = buildChildrenMap(tags)
+
+        if (valPrefix.includes('.')) {
+          const parts = valPrefix.split('.')
+          const prefixSegs = parts.slice(0, -1)
+          const leafQuery = parts[parts.length - 1]
+          const anchor = resolveDotPathAnchor(prefixSegs, tags, childrenMap)
+
+          if (anchor) {
+            const anchorAncestors = getAncestorNames(anchor, tagById)
+            const anchorPath = [...anchorAncestors, anchor.name].join('.')
+            const descendants = collectDescendants(anchor.id, childrenMap)
+
+            const matched = descendants.filter(d => {
+              if (!leafQuery || leafQuery === '*') return true
+              return (
+                d.tag.name.toLowerCase().includes(leafQuery) ||
+                d.relPath.join('.').toLowerCase().includes(leafQuery)
+              )
+            })
+
+            const getDescRank = (d: DescendantEntry): number => {
+              if (!leafQuery || leafQuery === '*') return d.depth
+              const lower = d.tag.name.toLowerCase()
+              if (lower === leafQuery) return 0
+              if (lower.startsWith(leafQuery)) return 1
+              return 2 + d.depth
+            }
+
+            matched.sort((a, b) => {
+              const rankDiff = getDescRank(a) - getDescRank(b)
+              if (rankDiff !== 0) return rankDiff
+              const depthDiff = a.depth - b.depth
+              if (depthDiff !== 0) return depthDiff
+              return a.tag.name.localeCompare(b.tag.name)
+            })
+
+            const items: AutocompleteItem[] = matched.map(d => {
+              const directSubCount = childrenMap.get(d.tag.id)?.length ?? 0
+              const hasChildren = directSubCount > 0
+              const levelLabel =
+                d.depth === 1 ? 'Subtag' : `Sub-subtag (L${d.depth})`
+              const desc = hasChildren
+                ? `${levelLabel} · ${directSubCount} subtag${directSubCount === 1 ? '' : 's'}`
+                : levelLabel
+
+              return {
+                label: d.relPath.join(' › '),
+                insertText: d.tag.name.includes(' ') ? `@tag:"${d.tag.name}" ` : `@tag:${d.tag.name} `,
+                type: 'tag',
+                description: desc,
+                color: d.tag.color,
+                hasChildren,
+                drillPath: hasChildren ? `${anchorPath}.${d.relPath.join('.')}` : undefined,
+              }
+            })
+
+            const subtreeInsert = anchorPath.includes(' ')
+              ? `@tag:"${anchorPath}.*" `
+              : `@tag:${anchorPath}.* `
+            const subtreeItem: AutocompleteItem = {
+              label: `${anchor.name}.*`,
+              insertText: subtreeInsert,
+              type: 'tag',
+              description: `All under ${anchor.name} (${descendants.length + 1} tags)`,
+              color: anchor.color,
+            }
+
+            if (leafQuery === '*') {
+              items.unshift(subtreeItem)
+            } else {
+              items.push(subtreeItem)
+            }
+
+            return { items, replaceRange: [tokenStart, cursor] }
+          }
+        }
+
         const items: AutocompleteItem[] = filterAndRankEntities(tags, valPrefix)
-          .map(t => ({
-            label: t.name,
-            insertText: t.name.includes(' ') ? `@tag:"${t.name}" ` : `@tag:${t.name} `,
-            type: 'tag',
-            description: 'Tag',
-            color: t.color,
-          }))
+          .map(t => {
+            const descendantCount = collectDescendants(t.id, childrenMap).length
+            const ancestors = getAncestorNames(t, tagById)
+            const hasChildren = descendantCount > 0
+            const subLabel = `${descendantCount} subtag${descendantCount === 1 ? '' : 's'}`
+
+            let description = 'Tag'
+            if (ancestors.length > 0 && hasChildren) {
+              description = `in ${ancestors.join(' › ')} · ${subLabel}`
+            } else if (hasChildren) {
+              description = `Tag · ${subLabel}`
+            } else if (ancestors.length > 0) {
+              description = `in ${ancestors.join(' › ')}`
+            }
+
+            const drillPath = hasChildren
+              ? [...ancestors, t.name].join('.')
+              : undefined
+
+            return {
+              label: t.name,
+              insertText: t.name.includes(' ') ? `@tag:"${t.name}" ` : `@tag:${t.name} `,
+              type: 'tag',
+              description,
+              color: t.color,
+              hasChildren,
+              drillPath,
+            }
+          })
         return { items, replaceRange: [tokenStart, cursor] }
       }
     }

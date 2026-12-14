@@ -167,7 +167,7 @@ export function QuestionAnswerSection({
             const letter = LETTERS[idx] ?? `${idx + 1}`
             const isSelected = selectedMcq === opt.id
             const isCorrect = isOptionCorrect(opt.id)
-            const revealCorrect = showAnswers || (checked && isCorrect)
+            const revealCorrect = (showAnswers || checked) && isCorrect
             const revealWrong = checked && isSelected && !isCorrect
 
             return (
@@ -222,7 +222,7 @@ export function QuestionAnswerSection({
             const letter = LETTERS[idx] ?? `${idx + 1}`
             const isSelected = selectedMsq.includes(opt.id)
             const isCorrect = isOptionCorrect(opt.id)
-            const revealCorrect = showAnswers || (checked && isCorrect)
+            const revealCorrect = (showAnswers || checked) && isCorrect
             const revealWrong = checked && isSelected && !isCorrect
 
             return (

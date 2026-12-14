@@ -18,6 +18,7 @@ interface Props {
   onNext: () => void
   onEdit?: () => void
   showAnswers?: boolean
+  showSolutions?: boolean
   shuffleOptions?: boolean
   isQuickEditing?: boolean
   onToggleQuickEdit?: () => void
@@ -33,16 +34,17 @@ export function QuestionDetail({
   onNext,
   onEdit,
   showAnswers = false,
+  showSolutions = false,
   shuffleOptions = true,
   isQuickEditing = false,
   onToggleQuickEdit,
   onStatusChange,
   onQuestionUpdated,
 }: Props) {
-  const [solutionVisible, setSolutionVisible] = useState(false)
+  const [solutionVisible, setSolutionVisible] = useState(showSolutions)
 
-  // Hide solution when question changes
-  useEffect(() => { setSolutionVisible(false) }, [question.id])
+  // Sync solution visibility with Show Solutions toggle or reset on question change
+  useEffect(() => { setSolutionVisible(showSolutions) }, [question.id, showSolutions])
 
   const allTags = useLiveQuery(
     () => (question.workspaceId ? db.tags.where('workspaceId').equals(question.workspaceId).toArray() : db.tags.toArray()),

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   Eye, PanelLeftClose, PanelLeftOpen, LayoutGrid,
-  LayoutDashboard, ExternalLink, LayoutList, Sparkles, Shuffle
+  LayoutDashboard, ExternalLink, LayoutList, Sparkles, Shuffle, CalendarDays, X
 } from 'lucide-react'
 import { db } from '../db/schema'
 import { getActiveWorkspaceId } from '../db/workspaces'
@@ -14,6 +14,7 @@ import { SpotlightSearchModal } from '../components/Layout/SpotlightSearchModal'
 import { EmptyState, Spinner } from '../components/UI'
 import { useBroadcast, broadcast } from '../hooks/useBroadcast'
 import { useFilter } from '../hooks/useFilter'
+import { isValidDateKey, formatRangeLabel } from '../utils/solutionActivity'
 
 const DEFAULT_FILTER: FilterState = {
   projectId: 'all',
@@ -29,11 +30,20 @@ const DEFAULT_FILTER: FilterState = {
 }
 
 export default function ViewerWindow() {
-  const params        = new URLSearchParams(window.location.search)
-  const initProject   = params.get('project')
-  const initWorkspace = params.get('workspace')
+  const params           = new URLSearchParams(window.location.search)
+  const initProject      = params.get('project')
+  const initWorkspace    = params.get('workspace')
+  const initActivityFrom = params.get('activityFrom')
+  const initActivityTo   = params.get('activityTo')
+  const initQuestionId   = params.get('question')
+
+  const initActivityRange =
+    isValidDateKey(initActivityFrom) && isValidDateKey(initActivityTo)
+      ? { from: initActivityFrom, to: initActivityTo }
+      : null
 
   const [currentWorkspaceId, setCurrentWorkspaceId] = useState<string | null>(initWorkspace)
+  const [pendingQuestionId, setPendingQuestionId]   = useState<string | null>(initQuestionId)
 
   useEffect(() => {
     if (!currentWorkspaceId) {
@@ -75,30 +85,61 @@ export default function ViewerWindow() {
     ...DEFAULT_FILTER,
     projectId: initProject ?? 'all',
     projectIds: initProject ? [initProject] : [],
+    activityRange: initActivityRange,
   })
   const [activeIndex, setActiveIndex] = useState(0)
-  const [filterOpen, setFilterOpen]   = useState(true)
+  const [filterOpen, setFilterOpen]   = useState(!initActivityRange)
   const [spotlightOpen, setSpotlightOpen] = useState(false)
   const [listMode, setListMode]       = useState<'strip' | 'grid'>('strip')
   const [showAnswers, setShowAnswers] = useState(false)
+  const [showSolutions, setShowSolutions] = useState(false)
   const [shuffleOptions, setShuffleOptions] = useState(true)
   const [quickEditMode, setQuickEditMode]   = useState(false)
 
   // Apply filters
   const filtered = useFilter(allQuestions, filter, tagMap, projectMap)
 
+  // Jump to requested questionId once filtered list loads
+  useEffect(() => {
+    if (!pendingQuestionId || filtered.length === 0) return
+    const idx = filtered.findIndex(q => q.id === pendingQuestionId)
+    if (idx >= 0) {
+      setActiveIndex(idx)
+      setPendingQuestionId(null)
+    }
+  }, [pendingQuestionId, filtered])
+
   // Clamp index when list changes
   useEffect(() => {
     setActiveIndex(i => Math.min(i, Math.max(0, filtered.length - 1)))
   }, [filtered.length])
 
-  // Re-sync when editor saves or workspace switches
+  const clearActivityRange = () => {
+    setFilter(f => ({ ...f, activityRange: null }))
+    const url = new URL(window.location.href)
+    url.searchParams.delete('activityFrom')
+    url.searchParams.delete('activityTo')
+    url.searchParams.delete('question')
+    window.history.replaceState({}, '', url.toString())
+  }
+
+  // Re-sync when editor saves, workspace switches, or Activity Calendar opens a filtered set
   useBroadcast(msg => {
     if (msg.type === 'question:saved') {
       // Dexie live query handles the refresh; no manual action needed
     } else if (msg.type === 'workspace:switched') {
       setCurrentWorkspaceId(msg.payload.id)
       setActiveIndex(0)
+    } else if (msg.type === 'viewer:applyActivityRange') {
+      const { workspaceId, from, to, questionId } = msg.payload
+      setCurrentWorkspaceId(workspaceId)
+      setFilter({
+        ...DEFAULT_FILTER,
+        activityRange: { from, to },
+      })
+      setQuickEditMode(false)
+      setActiveIndex(0)
+      if (questionId) setPendingQuestionId(questionId)
     }
   })
 
@@ -175,6 +216,20 @@ export default function ViewerWindow() {
           <span className="text-xs text-[var(--text-muted)]">
             {filtered.length} of {allQuestions.length} question{allQuestions.length !== 1 ? 's' : ''}
           </span>
+          {filter.activityRange && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border border-emerald-500/40 bg-emerald-500/10 text-emerald-300">
+              <CalendarDays size={12} className="text-emerald-400" />
+              <span>Activity: {formatRangeLabel(filter.activityRange.from, filter.activityRange.to)}</span>
+              <button
+                type="button"
+                onClick={clearActivityRange}
+                className="ml-0.5 p-0.5 rounded-full hover:bg-emerald-500/20 text-emerald-300 hover:text-white transition-colors"
+                title="Clear activity date filter"
+              >
+                <X size={11} />
+              </button>
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -190,6 +245,20 @@ export default function ViewerWindow() {
               className="rounded accent-[var(--accent)] cursor-pointer w-3.5 h-3.5"
             />
             <span className="text-[var(--text-secondary)] font-medium">Show Answers</span>
+          </label>
+
+          {/* Show Solutions toggle */}
+          <label
+            className="flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] cursor-pointer select-none hover:border-[var(--border-bright)] transition-colors"
+            title="Toggle revealing the solution block automatically for every question"
+          >
+            <input
+              type="checkbox"
+              checked={showSolutions}
+              onChange={e => setShowSolutions(e.target.checked)}
+              className="rounded accent-[var(--accent)] cursor-pointer w-3.5 h-3.5"
+            />
+            <span className="text-[var(--text-secondary)] font-medium">Show Solutions</span>
           </label>
 
           {/* Shuffle Options toggle */}
@@ -295,6 +364,7 @@ export default function ViewerWindow() {
                     onNext={() => setActiveIndex(i => Math.min(filtered.length - 1, i + 1))}
                     onEdit={openEditor}
                     showAnswers={showAnswers}
+                    showSolutions={showSolutions}
                     shuffleOptions={shuffleOptions}
                     isQuickEditing={quickEditMode}
                     onToggleQuickEdit={() => setQuickEditMode(m => !m)}
@@ -354,6 +424,7 @@ export default function ViewerWindow() {
                     onNext={() => setActiveIndex(i => Math.min(filtered.length - 1, i + 1))}
                     onEdit={openEditor}
                     showAnswers={showAnswers}
+                    showSolutions={showSolutions}
                     shuffleOptions={shuffleOptions}
                     isQuickEditing={quickEditMode}
                     onToggleQuickEdit={() => setQuickEditMode(m => !m)}

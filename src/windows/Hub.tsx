@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import {
   Plus, Edit2, Trash2, ExternalLink, BookOpen,
   FolderOpen, HardDrive, Layers, Download, Tag as TagIcon,
-  Check, Sparkles, FolderTree
+  Check, Sparkles, FolderTree, CalendarDays
 } from 'lucide-react'
 import { db } from '../db/schema'
 import { deleteProject } from '../db/projects'
@@ -132,6 +132,11 @@ export default function Hub() {
     window.open(url, 'mockbank_tags')
   }
 
+  const openActivity = () => {
+    const url = `${window.location.origin}${window.location.pathname}?window=activity&workspace=${activeWsId}`
+    window.open(url, 'mockbank_activity')
+  }
+
   const handleSwitchWorkspace = async (id: string) => {
     setActiveWsId(id)
     await setActiveWorkspaceId(id)
@@ -180,6 +185,15 @@ export default function Hub() {
             </div>
 
             <div className="flex items-center gap-2.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<CalendarDays size={13} />}
+                onClick={openActivity}
+                title="Open Solution Activity Calendar in new tab"
+              >
+                Activity
+              </Button>
               <Button
                 variant="ghost"
                 size="sm"
